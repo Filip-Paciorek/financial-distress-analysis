@@ -77,9 +77,9 @@ head(weights_results,15)
 
 #final model for slim
 learner_final_slim <- lrn("classif.ranger", predict_type = "prob", class.weights = c("0" = 1, "1" = 20))
-learner_final_slim$train(task_fat, row_ids = train_set_fat)
+learner_final_slim$train(task, row_ids = train_set)
 
-pred_final_slim <- learner_final_slim$predict(task_fat, row_ids = test_set_fat)
+pred_final_slim <- learner_final_slim$predict(task, row_ids = test_set)
 
 pred_final_slim$set_threshold(c("0" = 0.9, "1" = 0.1))
 
