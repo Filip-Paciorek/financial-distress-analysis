@@ -1,0 +1,173 @@
+---
+title: "Analiza Bankructw Polskich Firm (5. rok)"
+author: "Maksymilian Buś, Filip Paciorek"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    code_folding: hide
+---
+
+```{r setup, include=FALSE}
+#setup chunk and data loading
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(here)
+library(DT)
+library(dplyr)
+library(knitr)
+
+dane <- readRDS(here("data", "processed", "clean_5th_year.rds"))
+```
+
+## 1. Założenia i Dobór Zmiennych
+
+Eksplorację danych (EDA) i budowę modelu bazowego oparto na zbiorze *Polish Companies Bankruptcy* (5. rok przed potencjalnym bankructwem) z repozytorium UCI. Po wstępnym czyszczeniu zbiór bazowy (*Slim*) obejmuje **`r nrow(dane)` firm**, z czego **`r sum(dane$class == 1)`** to bankruci (`r round(mean(dane$class == 1) * 100, 2)`%), a **`r sum(dane$class == 0)`** to firmy zdrowe.
+
+Wybór 8 kluczowych wskaźników finansowych podyktowany był dwoma kryteriami:
+
+* **Kompletność danych:** Wybrane kolumny charakteryzują się brakiem wartości NA (100% wypełnienia), co pozwala na analizę bez ryzyka zniekształceń wynikających z metod imputacji.
+* **Klasyczna teoria finansów:** Wybrane wskaźniki pokrywają 4 główne grupy: płynność (`current_ratio`, `working_capital_to_total_assets`), rentowność (`net_profit_to_total_assets`, `ebit_to_total_assets`), zadłużenie (`total_liabilities_to_total_assets`, `book_equity_to_total_liabilities`) oraz sprawność działania (`sales_to_total_assets`, `retained_earnings_to_total_assets`).
+
+Przykładowo, kluczowy wskaźnik płynności bieżącej (*Current Ratio*) wyraża się wzorem:
+
+$$\text{Current Ratio} = \frac{\text{Aktywa obrotowe}}{\text{Zobowiązania krótkoterminowe}}$$
+
+### Podgląd wyczyszczonych danych (zbiór Slim)
+
+```{r tabela-danych}
+#interactive data table
+datatable(
+  head(dane, 200),
+  options = list(pageLength = 10, scrollX = TRUE),
+  caption = "Próbka 200 firm ze zbioru clean_5th_year.rds (0 = Zdrowa, 1 = Bankrut)"
+)
+```
+
+---
+
+## 2. Analiza Wizualna (EDA) {.tabset}
+
+Wizualizacja rozkładów zmiennych obaliła hipotezę o istnieniu pojedynczego wskaźnika determinującego bankructwo. Kliknij poniższe zakładki, aby przejrzeć poszczególne wykresy:
+
+### Płynność bieżąca
+Mimo że szczyt gęstości dla bankrutów jest przesunięty w lewo, rozkłady obu klas w znacznym stopniu się pokrywają. Niska płynność występuje masowo również u firm zdrowych, co wyklucza użycie prostego progu odcięcia.
+
+![](01_current_ratio_density.png)
+
+### Rotacja aktywów
+Firmy zdrowe wykazują skrajną stabilność (wysoka, wąska iglica). Rozkład bankrutów jest płaski i rozlany, lecz również w dużym stopniu skupia się w obrębie firm zdrowych.
+
+![](02_current_assets_turnover_density.png)
+
+### Analiza pogłębiona (Outliery)
+Pogłębiona analiza rozkładu ogona oraz relacji zadłużenia względem zysku i rotacji aktywów:
+
+![](03_investigative_plot_for_plot_2.png)
+
+### Zyski zatrzymane i Kapitał
+Wykresy skrzypcowe ukazują faktyczną różnicę strukturalną. Podczas gdy firmy zdrowe są stabilne (wyniki blisko zera), bankruci charakteryzują się widocznym, ujemnym rozrzutem, co oznacza chroniczne przepalanie własnych fundamentów.
+
+![](04_retained_earnings.png)
+
+---
+
+## 3. Statystyki potwierdzające obserwacje wizualne
+
+Poniższy kod R oblicza na żywo statystyki odporne na wartości odstające (mediany oraz odsetek firm z ujemnym kapitałem obrotowym i zyskami zatrzymanymi):
+
+```{r statystyki-na-zywo}
+#calculate key summary statistics per class
+podsumowanie <- dane %>%
+  group_by(Status = ifelse(class == 1, "Bankrut", "Zdrowa")) %>%
+  summarise(
+    Liczba_firm = n(),
+    Mediana_Current_Ratio = round(median(current_ratio), 3),
+    Mediana_ROA = round(median(net_profit_to_total_assets), 3),
+    Mediana_Zadluzenia = round(median(total_liabilities_to_total_assets), 3),
+    Ujemny_Kapital_Obr_Proc = round(mean(working_capital_to_total_assets < 0) * 100, 1),
+    Ujemne_Zyski_Zatrz_Proc = round(mean(retained_earnings_to_total_assets < 0) * 100, 1)
+  )
+
+kable(podsumowanie, caption = "Kluczowe statystyki finansowe obliczone bezpośrednio z danych")
+```
+
+Dodatkowe obserwacje:
+
+* **Rozrzut i niestabilność operacyjna (IQR):** Rozstęp międzykwartylowy (IQR) dla `sales_to_total_assets` u firm zdrowych wynosi **`r round(IQR(dane$sales_to_total_assets[dane$class == 0]), 2)`**, podczas gdy u bankrutów skacze do **`r round(IQR(dane$sales_to_total_assets[dane$class == 1]), 2)`**.
+* **Luka w kapitale (Mediany):** Mediana `book_equity_to_total_liabilities` dla zdrowych firm to **`r round(median(dane$book_equity_to_total_liabilities[dane$class == 0]), 2)`**, a dla bankrutów spada do **`r round(median(dane$book_equity_to_total_liabilities[dane$class == 1]), 2)`**.
+
+**Wniosek z EDA:** Żaden pojedynczy wskaźnik finansowy nie gwarantuje upadku — o bankructwie decyduje dopiero kumulacja wielu słabych sygnałów.
+
+---
+
+## 4. Metodyka i Modelowanie
+
+### Wykorzystane metody (teoria)
+
+* **Regresja Logistyczna:** Klasyczny model liniowy szacujący prawdopodobieństwo przynależności do klasy bankrutów za pomocą funkcji sigmoidalnej:
+  $$P(Y = 1 \mid X) = \frac{1}{1 + e^{-(\beta_0 + \beta_1 X_1 + \dots + \beta_k X_k)}}$$
+* **Lasy Losowe (Random Forest):** Algorytm zespołowy (*ensemble learning*), który buduje setki niezależnych drzew decyzyjnych na losowych podzbiorach danych i zmiennych, a następnie uśrednia ich predykcje. Dobrze radzi sobie z nieliniowościami i szumem w danych finansowych.
+* **SMOTE (*Synthetic Minority Over-sampling Technique*) oraz wagi klas:** Techniki radzenia sobie z silnym niezbalansowaniem zbioru (ok. 6–7% bankrutów). SMOTE generuje syntetyczne obserwacje klasy mniejszościowej, natomiast wagi klas i obniżenie progu odcięcia (*threshold*) zwiększają karę za przeoczenie bankruta.
+
+### Wyniki modeli {.tabset}
+
+Celem biznesowym było wyłapanie jak największej liczby bankrutów przy akceptowalnym poziomie fałszywych alarmów (perspektywa banku oceniającego ryzyko kredytowe).
+
+#### Modele bazowe (Slim)
+
+Zarówno regresja logistyczna, jak i podstawowy Random Forest bez modyfikacji nie poradziły sobie z silnym niezbalansowaniem klas:
+
+**Regresja Logistyczna (Macierz błędów):**
+
+| Klasa | Przewidziane Zdrowe (0) | Przewidziane Bankruty (1) |
+|---|---|---|
+| **Rzeczywiście Zdrowe (0)** | 1104 | 68 |
+| **Rzeczywiście Bankruty (1)** | 1 | 5 |
+
+**Random Forest bazowy (Macierz błędów):**
+
+| Klasa | Przewidziane Zdrowe (0) | Przewidziane Bankruty (1) |
+|---|---|---|
+| **Rzeczywiście Zdrowe (0)** | 1094 | 62 |
+| **Rzeczywiście Bankruty (1)** | 11 | 11 |
+
+#### Optymalizacja Slim (Wagi i SMOTE)
+
+* **Model Slim z wagą 20 i progiem 0.1:** 50 wykrytych bankrutów, 25 pominiętych, 154 fałszywe alarmy.
+* **Model Slim + SMOTE:** 79 wykrytych bankrutów, 6 pominiętych, ale aż **339 fałszywych alarmów** (zbyt wysoki koszt odrzuceń zdrowych firm).
+
+#### Finalny model „Fat” (62 zmienne)
+
+Rozszerzenie zbioru do 62 zmiennych i dobranie parametrów (waga **13.5**, próg **0.15**) przyniosło zdecydowanie najlepszy wynik biznesowy:
+
+| Klasa | Przewidziane Zdrowe (0) | Przewidziane Bankruty (1) |
+|---|---|---|
+| **Rzeczywiście Zdrowe (0)** | 891 | 92 |
+| **Rzeczywiście Bankruty (1)** | 23 | 62 |
+
+Model wyłapuje niemal **73% (62 z 85)** bankrutów ze zbioru testowego przy akceptowalnej liczbie fałszywych alarmów (92).
+
+**Najważniejsze zmienne (Permutation Importance – Model „Fat”):**
+
+| Zmienna | Ważność |
+|---|---|
+| `net_profit_depr_to_total_liab` | 0.0198 |
+| `total_assets_to_total_liabilities` | 0.0153 |
+| `total_liabilities_to_total_assets` | 0.0143 |
+| `gross_profit_depr_to_sales` | 0.0140 |
+| `gross_profit_depr_to_total_liab` | 0.0123 |
+
+#### Drzewo Decyzyjne
+
+Uproszczona wizualizacja logiki decyzyjnej modelu:
+
+![](../scripts/model_decision_tree.png)
+
+---
+
+## 5. Podsumowanie
+
+* Najważniejsza pojedyncza zmienna (`net_profit_depr_to_total_liab`) odpowiada za zaledwie ~2% skuteczności predykcji — potwierdza to wnioski z EDA, że model musi łączyć dziesiątki sygnałów jednocześnie.
+* W czołówce ważności dominują wskaźniki uwzględniające amortyzację (`depr`), czyli realny przepływ gotówki (*Cash Flow*). Firmy nie bankrutują przez „papierowe” wyniki w księgach, ale przez fizyczny brak gotówki na spłatę zobowiązań.
