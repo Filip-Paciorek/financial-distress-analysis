@@ -103,6 +103,40 @@ Roa_debt_scatter <- ggplot(slim_clean_df, aes(x = net_profit_to_total_assets, y 
 
 Roa_debt_scatter
 
+#Investigative plots for asset turnover (plot 2)
+inv_plot1 <- ggplot(slim_clean_df %>% filter(sales_to_total_assets > 1.5),
+                    aes(x = sales_to_total_assets, fill = class)) +
+  geom_histogram(bins = 30) +
+  facet_wrap(~class) +
+  scale_x_continuous(limits = c(0, 10)) +
+  scale_fill_manual(values = c("0" = "skyblue", "1" = "red"), name = "Status Firmy", labels = c("0" = "Zdrowa", "1" = "Bankrut")) +
+  labs(x = "Wskaźnik obrotu względem aktywów", y = "Liczba firm")
+
+inv_plot2 <- ggplot(slim_clean_df, aes(x = net_profit_to_total_assets, y = total_liabilities_to_total_assets, color = class)) +
+  geom_point() +
+  scale_x_continuous(limits = c(0, 2.5)) +
+  scale_y_continuous(limits = c(0, 7)) +
+  scale_color_manual(values = c("0" = "skyblue", "1" = "red"), name = "Status Firmy", labels = c("0" = "Zdrowa", "1" = "Bankrut")) +
+  labs(x = "Wskaźnik zysku względem aktywów", y = "Dług względem aktywów")
+
+inv_plot3 <- ggplot(slim_clean_df, aes(x = sales_to_total_assets, y = total_liabilities_to_total_assets, color = class)) +
+  geom_point() +
+  scale_x_continuous(limits = c(0, 2.5)) +
+  scale_y_continuous(limits = c(0, 7)) +
+  scale_color_manual(values = c("0" = "skyblue", "1" = "red"), name = "Status Firmy", labels = c("0" = "Zdrowa", "1" = "Bankrut")) +
+  labs(x = "Wskaźnik obrotu względem aktywów", y = "Dług względem aktywów")
+
+#combine them into one plot
+combined <- inv_plot1 / inv_plot2 / inv_plot3
+combined
+
+ggsave(here("presentation", "01_current_ratio_density.png"), 
+       plot = bar_chart, 
+       width = 10, 
+       height = 6, 
+       dpi = 300, 
+       bg = "white")
+
 ggsave(here("presentation", "01_current_ratio_density.png"), 
        plot = bar_chart, 
        width = 10, 
