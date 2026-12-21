@@ -1,12 +1,16 @@
-library(shiny)
-library(ggplot2)
-library(rpart)
-library(rpart.plot)
+#load packages
+packages <- c("shiny", "ggplot2", "rpart", "rpart.plot", "here")
+missing <- packages[!(packages %in% installed.packages()[, "Package"])]
 
-# 1. Wczytanie wyczyszczonych danych Filipa
-dane <- readRDS("data/processed/clean_5th_year.rds")
+if (length(missing) > 0) {
+  install.packages(missing)
+}
+lapply(packages, library, character.only = TRUE)
 
-# 2. Tymczasowy model drzewa na 4 zmiennych z suwaków (do podmiany przez Filipa)
+#load the dataset
+dane <- readRDS(here("data", "processed", "clean_5th_year.rds"))
+
+#temporary decision tree model on 4 slider variables
 model_temp <- rpart(
   class ~ net_profit_to_total_assets +
     total_liabilities_to_total_assets +
@@ -17,11 +21,11 @@ model_temp <- rpart(
   control = rpart.control(maxdepth = 3)
 )
 
-# --- INTERFEJS UŻYTKOWNIKA (UI) ---
+#user interface (UI)
 ui <- navbarPage(
   title = "Analiza Bankructw (Polska)",
   
-  # ZAKŁADKA 1: ANALIZA DANYCH (EDA)
+  #tab 1: exploratory data analysis (EDA)
   tabPanel(
     "Analiza Danych",
     sidebarLayout(
@@ -49,7 +53,7 @@ ui <- navbarPage(
     )
   ),
   
-  # ZAKŁADKA 2: KALKULATOR RYZYKA
+  #tab 2: bankruptcy risk calculator
   tabPanel(
     "Kalkulator Ryzyka",
     sidebarLayout(
@@ -81,10 +85,10 @@ ui <- navbarPage(
   )
 )
 
-# --- LOGIKA SERWERA (SERVER) ---
+#server logic
 server <- function(input, output) {
   
-  # Wykres gęstości w stylu EDA_2.R Filipa
+  #density plot for selected financial ratio
   output$wykres_eda <- renderPlot({
     ggplot(dane, aes(x = .data[[input$wybrany_wskaznik]],
                      fill = as.factor(class),
@@ -100,12 +104,14 @@ server <- function(input, output) {
         name = "Status Firmy",
         labels = c("0" = "Zdrowa", "1" = "Bankrut")
       ) +
-      coord_cartesian(xlim = c(-1.5, 4)) +
+      scale_x_continuous(
+        limits = quantile(dane[[input$wybrany_wskaznik]], probs = c(0.02, 0.98), na.rm = TRUE)
+      ) +
       theme_minimal(base_size = 13) +
       labs(x = input$wybrany_wskaznik, y = "Gęstość")
   })
   
-  # Predykcja na żywo z suwaków (Filip może tu podmienić model_temp na swój Random Forest)
+  #live bankruptcy risk prediction from sliders
   output$wynik_box <- renderUI({
     nowa_firma <- data.frame(
       net_profit_to_total_assets = input$net_profit_to_total_assets,
@@ -130,7 +136,7 @@ server <- function(input, output) {
     }
   })
   
-  # Wykres drzewa w stylu modeling.R Filipa
+  #decision tree visualization
   output$drzewo <- renderPlot({
     rpart.plot(
       model_temp,
@@ -144,4 +150,5 @@ server <- function(input, output) {
   })
 }
 
+#run the application
 shinyApp(ui = ui, server = server)
