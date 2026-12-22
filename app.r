@@ -1,5 +1,5 @@
 #load packages
-packages <- c("shiny", "ggplot2", "rpart", "rpart.plot", "here")
+packages <- c("shiny", "ggplot2", "rpart", "rpart.plot", "here", "ranger")
 missing <- packages[!(packages %in% installed.packages()[, "Package"])]
 
 if (length(missing) > 0) {
@@ -9,9 +9,23 @@ lapply(packages, library, character.only = TRUE)
 
 #load the dataset
 dane <- readRDS(here("data", "processed", "clean_5th_year.rds"))
+dane$class <- as.factor(dane$class)
 
-#temporary decision tree model on 4 slider variables
-model_temp <- rpart(
+#random forest model for live risk prediction on 4 slider variables
+set.seed(42)
+model_rf <- ranger(
+  class ~ net_profit_to_total_assets +
+    total_liabilities_to_total_assets +
+    working_capital_to_total_assets +
+    sales_to_total_assets,
+  data = dane,
+  probability = TRUE,
+  num.trees = 200,
+  class.weights = c("0" = 1, "1" = 15)
+)
+
+#simplified decision tree model for visualization
+model_tree <- rpart(
   class ~ net_profit_to_total_assets +
     total_liabilities_to_total_assets +
     working_capital_to_total_assets +
@@ -48,7 +62,11 @@ ui <- navbarPage(
       ),
       mainPanel(
         h4("Rozkład wybranego wskaźnika (Zdrowe vs Bankruci)"),
-        plotOutput("wykres_eda", height = "450px")
+        plotOutput("wykres_eda", height = "450px"),
+        wellPanel(
+          strong("Opis wykresu:"),
+          textOutput("opis_wykresu")
+        )
       )
     )
   ),
@@ -59,7 +77,7 @@ ui <- navbarPage(
     sidebarLayout(
       sidebarPanel(
         h4("Parametry hipotetycznej firmy"),
-        p("Dostosuj suwaki, aby oszacować ryzyko bankructwa."),
+        p("Dostosuj suwaki, aby oszacować ryzyko bankructwa (model Random Forest)."),
         
         sliderInput("net_profit_to_total_assets", "Zysk netto / Aktywa (ROA)",
                     min = -1, max = 1, value = 0.05, step = 0.05),
@@ -75,11 +93,12 @@ ui <- navbarPage(
       ),
       mainPanel(
         wellPanel(
-          h4("Werdykt modelu:"),
+          h4("Werdykt modelu (Random Forest):"),
           uiOutput("wynik_box")
         ),
-        h4("Uproszczona logika modelu (Drzewo Decyzyjne)"),
-        plotOutput("drzewo", height = "420px")
+        h4("Uproszczona logika podziału (Drzewo Decyzyjne)"),
+        plotOutput("drzewo", height = "420px"),
+        p("Opis wykresu: Drzewo pokazuje uproszczoną ścieżkę decyzji – w każdym kafelku widać przewidywaną klasę (0 = zdrowa, 1 = bankrut), udział obu klas oraz procent firm z bazy trafiających do danej gałęzi.")
       )
     )
   )
@@ -111,7 +130,21 @@ server <- function(input, output) {
       labs(x = input$wybrany_wskaznik, y = "Gęstość")
   })
   
-  #live bankruptcy risk prediction from sliders
+  #dynamic description for selected financial ratio plot
+  output$opis_wykresu <- renderText({
+    switch(
+      input$wybrany_wskaznik,
+      "current_ratio" = "Szczyt rozkładu dla bankrutów jest wyraźnie przesunięty w lewo (bliżej zera) niż dla firm zdrowych. Oznacza to częstsze problemy z bieżącą płynnością, choć oba rozkłady mocno się nakładają.",
+      "net_profit_to_total_assets" = "Bankruci znacznie częściej osiągają ujemną rentowność aktywów (ROA < 0), podczas gdy rozkład firm zdrowych skupia się głównie po dodatniej stronie osi.",
+      "total_liabilities_to_total_assets" = "Rozkład zadłużenia dla bankrutów jest wyraźnie przesunięty w prawo – upadające firmy mają przeciętnie znacznie wyższy udział zobowiązań w aktywach niż firmy zdrowe.",
+      "working_capital_to_total_assets" = "Ponad połowa bankrutów ma ujemny kapitał obrotowy (wartości poniżej 0), podczas gdy zdecydowana większość firm zdrowych utrzymuje dodatnią poduszkę płynności.",
+      "retained_earnings_to_total_assets" = "Firmy zdrowe są skupione blisko zera i po stronie dodatniej, natomiast u bankrutów widać wyraźny lewy ogon (ujemne zyski zatrzymane), oznaczający kumulację strat z lat ubiegłych.",
+      "ebit_to_total_assets" = "Zysk operacyjny względem aktywów (EBIT/Aktywa) u bankrutów jest wyraźnie przesunięty w stronę wartości ujemnych, co świadczy o problemach z rentownością podstawowej działalności.",
+      "sales_to_total_assets" = "Firmy zdrowe tworzą wysoką, wąską iglicę (stabilna rotacja aktywów), natomiast rozkład bankrutów jest bardziej płaski i rozlany, co wskazuje na większą niestabilność sprzedaży."
+    )
+  })
+  
+  #live bankruptcy risk prediction from sliders using random forest
   output$wynik_box <- renderUI({
     nowa_firma <- data.frame(
       net_profit_to_total_assets = input$net_profit_to_total_assets,
@@ -120,7 +153,7 @@ server <- function(input, output) {
       sales_to_total_assets = input$sales_to_total_assets
     )
     
-    prawd_bankructwa <- predict(model_temp, newdata = nowa_firma, type = "prob")[, "1"]
+    prawd_bankructwa <- predict(model_rf, data = nowa_firma)$predictions[, "1"]
     procent <- round(prawd_bankructwa * 100, 1)
     
     if (prawd_bankructwa >= 0.15) {
@@ -139,7 +172,7 @@ server <- function(input, output) {
   #decision tree visualization
   output$drzewo <- renderPlot({
     rpart.plot(
-      model_temp,
+      model_tree,
       type = 4,
       extra = 104,
       box.palette = c("skyblue", "pink"),
