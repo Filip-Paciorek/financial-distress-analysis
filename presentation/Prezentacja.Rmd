@@ -1,6 +1,6 @@
 ---
 title: "Analiza Bankructw Polskich Firm (5. rok)"
-author: "Maksymilian Buś, Filip Paciorek"
+author: "Maksymilian Buś, Filip Paciore"
 date: "`r Sys.Date()`"
 output:
   html_document:
